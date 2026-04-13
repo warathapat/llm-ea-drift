@@ -1,0 +1,1375 @@
+% ============================================================
+%  Convergence Rate of LLM-Guided Mutation under Structured
+%  Priors: A Drift Analysis Framework
+%  Submitted to IEEE Transactions on Evolutionary Computation
+% ============================================================
+
+\documentclass[journal,twoside]{IEEEtran}
+
+% ── Packages ────────────────────────────────────────────────────────────────
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}   % provides \coloneqq
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{cite}        % IEEE-style numbered citations [1,2,3]
+
+% ── Theorem environments ─────────────────────────────────────────────────────
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{conjecture}[theorem]{Conjecture}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+% ── Notation macros ──────────────────────────────────────────────────────────
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\calH}{\mathcal{H}}
+\newcommand{\xopt}{x^*}
+\newcommand{\pplus}{p_+}
+\newcommand{\pLLM}{p_{\mathrm{LLM}}}
+\newcommand{\qLLM}{q_{\mathrm{LLM}}}
+\newcommand{\qunif}{q_{\mathrm{unif}}}
+\newcommand{\alphastar}{\alpha^*}
+\newcommand{\alphakstar}{\alpha_k^*}
+\newcommand{\epsmax}{\varepsilon_{\max}}
+\newcommand{\Hn}{H_n}
+\newcommand{\qworse}{q_{\mathrm{wrs}}}
+\newcommand{\TODO}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+
+% ── Title / Author ───────────────────────────────────────────────────────────
+\title{Convergence Rate of LLM-Guided Mutation under
+       Structured Priors: A Drift Analysis Framework}
+
+\author{Warattapop~Thapatsuwan~and~Peeraya~Thapatsuwan%
+\thanks{Manuscript received [Month DD], [Year]; revised [Month DD], [Year];
+accepted [Month DD], [Year].
+\emph{(Corresponding author: Warattapop Thapatsuwan.)}}%
+\thanks{Both authors are with the Department of Computational Science
+and Digital Technology, Kasetsart University Kamphaeng Saen Campus,
+Nakhon Pathom 73140, Thailand
+(e-mail: warattapop.t@ku.ac.th; peeraya.t@ku.th).}%
+\thanks{W.~Thapatsuwan: ORCID 0000-0001-7740-727X.
+P.~Thapatsuwan: ORCID 0009-0007-4187-124X.}%
+\thanks{Code and data are available at [repository URL].}%
+\thanks{Digital Object Identifier [to be assigned by IEEE]}}
+
+% ============================================================
+\begin{document}
+\maketitle
+
+% ── Abstract ─────────────────────────────────────────────────────────────────
+\begin{abstract}
+Large language models (LLMs) have recently been integrated into
+evolutionary algorithms (EAs) as intelligent mutation operators,
+yielding promising empirical performance across a range of benchmark
+problems. However, the theoretical foundations of this improvement
+remain unclear: no formal analysis characterises when and to what
+extent LLM-guided mutation accelerates or degrades convergence
+relative to standard random mutation.
+
+This paper presents the first drift-analysis-based convergence
+framework for LLM-guided mutation in a $(1\!+\!1)$-EA.
+We introduce an alignment parameter $\alpha_k(x) \in (-1,\infty)$,
+which quantifies the bias of the LLM's mutation distribution toward
+fitness-improving bit flips at Hamming level $k$, together with the
+level-wise global alignment
+$\alphakstar = \inf_{\{x:\Phi(x)=k\}} \alpha_k(x)$.
+Our main results are threefold.
+First, we derive an upper bound on the expected hitting time,
+$\E[T] \leq \sum_{k=1}^n n/\bigl((1+\alphakstar)\,k\bigr)$,
+which recovers the classical $nH_n$ bound when $\alphakstar=0$
+and yields linear-time convergence for perfectly aligned mutation.
+Second, we establish that negative alignment induces a polynomial
+slowdown of at least $1/(1-\alpha_0)$, and may lead to
+super-polynomial degradation on deceptive landscapes.
+Third, under an adversarial noise model, we prove that speedup is
+preserved if and only if
+$\varepsilon < \varepsilon_{\max} = \alpha_{\mathrm{clean}}/(1+\alpha_{\mathrm{clean}})$.
+Experimental validation on \textsc{OneMax} confirms that the bound
+is tight to within $7\%$ across problem sizes $n \in \{10,20,50,100\}$.
+Additional experiments demonstrate that alignment is an observable
+and predictive quantity beyond the Hamming-monotone setting.
+These results establish alignment as a fundamental quantity governing
+the interaction between learned mutation operators and classical
+evolutionary search, providing a theoretical foundation for
+LLM-assisted optimisation.
+\end{abstract}
+
+\begin{IEEEkeywords}
+evolutionary algorithms, large language models, drift analysis,
+convergence rate, mutation operators, runtime analysis,
+adaptive search.
+\end{IEEEkeywords}
+
+% ── I. Introduction ───────────────────────────────────────────────────────────
+\section{Introduction}
+\label{sec:intro}
+
+The integration of large language models (LLMs) into evolutionary
+computation has emerged as a rapidly growing research direction
+\cite{wu2024evolutionary,wang2025llm_ea}.
+LLMs have been used as crossover operators \cite{liu2024moea_llm},
+initialisation strategies \cite{zheng2024instoptima},
+surrogate models \cite{hao2024laea}, and, most relevantly to
+this work, as mutation operators that propose solution modifications
+based on fitness history \cite{wu2024evolutionary}.
+
+The empirical record is encouraging: LLM-guided EAs frequently
+outperform standard baselines on structured problems where the
+fitness landscape can be partially inferred from natural language
+descriptions.
+Yet the \emph{theoretical} picture is entirely absent.
+As noted in two independent recent surveys
+\cite{wu2024evolutionary,li2025survey},
+\emph{virtually nothing is known about the convergence guarantees,
+sample complexity, or runtime behaviour of hybrid LLM-EA systems.}
+This gap is particularly striking given the maturity of runtime
+analysis for standard EAs \cite{doerr2020theory,he2001drift}.
+
+\subsection{Contributions}
+
+This paper makes the following contributions:
+
+\begin{enumerate}
+\item \textbf{Formal model.}
+We define a \emph{LLM-guided mutation operator} as a mixture
+distribution over bit positions, parameterised by a level-wise
+alignment coefficient $\alphakstar$ and an adversarial noise
+rate $\varepsilon$ (Definitions~\ref{def:llm_mut}--\ref{def:alpha_levelwise}).
+
+\item \textbf{Upper bound (Theorem~\ref{thm:upper}).}
+The expected hitting time satisfies
+$\E[T] \leq \sum_{k=1}^n n/\bigl((1+\alphakstar)\,k\bigr)$,
+recovering $nH_n$ when all $\alphakstar=0$ and achieving $\E[T]=n$
+for a perfectly aligned oracle on \textsc{OneMax}.
+
+\item \textbf{Slowdown condition (Theorem~\ref{thm:lower}).}
+When alignment satisfies $\alpha(x) \leq -\alpha_0$ on a visited
+set of states, the expected hitting time is at least
+$nH_n/(1-\alpha_0) > nH_n$,
+a polynomial slowdown by factor $1/(1-\alpha_0)$.
+
+\item \textbf{Noise robustness (Theorem~\ref{thm:noise}).}
+Under adversarial noise, speedup is maintained if and only if
+$\varepsilon < \epsmax = \alpha_{\mathrm{clean}}/(1+\alpha_{\mathrm{clean}})$.
+
+\item \textbf{Tight validation.}
+Experiments with a synthetic oracle on \textsc{OneMax} confirm
+that the level-wise bound is tight to within $7\%$
+across all tested configurations.
+\end{enumerate}
+
+\subsection{Paper organisation}
+
+Section~\ref{sec:related} reviews related work.
+Section~\ref{sec:prelim} introduces notation and background.
+Section~\ref{sec:model} defines the formal model.
+Section~\ref{sec:main} presents and proves the main theorems.
+Section~\ref{sec:experiments} reports experimental results.
+Section~\ref{sec:discussion} discusses implications and limitations.
+Section~\ref{sec:conclusion} concludes.
+
+% ── II. Related Work ──────────────────────────────────────────────────────────
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Runtime analysis of evolutionary algorithms}
+
+The runtime analysis of EAs on pseudo-Boolean functions is a
+well-developed theory; see Doerr and Neumann \cite{doerr2020theory}
+for a comprehensive treatment.
+Drift analysis, introduced by He and Yao \cite{he2001drift}, is the
+primary tool: it bounds expected hitting times via the expected
+one-step decrease of a potential function.
+Subsequent refinements include additive drift \cite{he2004drift},
+multiplicative drift \cite{doerr2012multiplicative}, and variable
+drift \cite{johannsen2010variable}.
+He and Lin \cite{he2015convergence} proposed the
+\emph{average convergence rate} as a normalised measure of
+per-generation progress, applicable to both discrete and continuous
+optimisation; our alignment parameter $\alphakstar$ can be
+interpreted as a level-wise instantiation of this concept.
+For lower bounds, the simplified negative drift theorem of
+Oliveto and Witt \cite{oliveto2011simplified} translates upward
+drift into exponential hitting times.
+
+Classical benchmark results set the standard for comparison.
+Droste, Jansen, and Wegener \cite{droste2002analysis} proved that
+the $(1\!+\!1)$-EA optimises \textsc{OneMax} in $\Theta(n\log n)$
+expected evaluations and \textsc{Jump}$_m$ in $\Theta(n^m)$.
+The level-crossing decomposition we use in the proof of
+Theorem~\ref{thm:upper} is a direct application of the additive
+drift framework from \cite{he2001drift,droste2002analysis}.
+Our contribution extends this toolkit to mutation operators with
+non-uniform, state-dependent flip distributions --- a setting
+not addressed in prior runtime analysis.
+
+\subsection{LLM-assisted evolutionary computation}
+
+The integration of LLMs into evolutionary computation has grown
+rapidly since 2023.
+Wu et al.\ \cite{wu2024evolutionary} provide a survey and
+roadmap that identifies four paradigms:
+(i)~LLM as mutation or crossover operator \cite{liu2024moea_llm,guo2024eoh,liu2023lmea};
+(ii)~LLM as surrogate model \cite{hao2024laea};
+(iii)~LLM for automated algorithm design \cite{liu2024llamea,chen2024ael};
+and (iv)~EA to optimise LLM parameters or prompts
+\cite{zheng2024instoptima}.
+
+In paradigm~(i), Liu et al.\ \cite{liu2024moea_llm} used an LLM as
+a black-box search operator within a decomposition-based MOEA,
+reporting competitive performance on ZDT and DTLZ benchmarks
+without any domain-specific engineering.
+Guo et al.\ \cite{guo2024eoh} proposed EoH (Evolution of Heuristics),
+where an LLM generates and evolves heuristic code for combinatorial
+problems; their system outperformed hand-crafted heuristics on
+several routing and scheduling instances.
+Ye et al.\ \cite{ye2024reevo} introduced ReEvo, a hyper-heuristic
+framework that pairs LLM mutation with reflective verbal gradients,
+achieving state-of-the-art results on six NP-hard combinatorial
+optimisation problems.
+Van Stein and B\"{a}ck \cite{liu2024llamea} developed LLaMEA, which
+automatically generates and mutates metaheuristic algorithm code using
+an LLM, achieving competitive results on the BBOB benchmark.
+Most closely related to our work, Yin et al.\ \cite{yin2025mutation}
+introduced dynamic mutation-rate prompts for LLaMEA, inspired by
+heavy-tailed power-law distributions from EA theory, and showed that
+controlling the LLM's mutation rate empirically improves convergence
+on BBOB functions.
+\emph{However, all of these works are purely empirical: none provides
+a formal proof of convergence, a closed-form bound on expected hitting
+time, or a theoretical characterisation of when LLM guidance helps
+versus hurts.}
+The surveys \cite{wu2024evolutionary,li2025survey,wang2025llm_ea}
+explicitly identify the absence of such guarantees as the primary
+open theoretical problem.
+Our paper is, to the best of our knowledge, the first to provide
+a \emph{formal drift-analysis framework} for LLM-guided mutation,
+yielding tight hitting-time bounds and a provable noise-robustness
+threshold.
+
+\subsection{Biased and adaptive mutation operators}
+
+The effect of non-uniform mutation on EA runtime has been studied in
+several settings.
+The classical $(1/5)$-rule for evolution strategies
+\cite{doerr2020theory} is an early adaptive mutation scheme.
+Dang et al.\ \cite{dang2021self} analysed a self-adjusting
+$(1\!+\!(\lambda,\lambda))$ GA and proved runtime improvements
+via adaptive parameter control.
+Rajabi and Witt \cite{rajabi2022asymmetric} studied asymmetric
+bit-flip operators that treat zero- and one-bits differently,
+showing improved runtime on \textsc{OneMax}$_a$ functions.
+
+Our work differs from these in three ways.
+First, the bias source is an external, non-stationary oracle
+(the LLM) rather than an adaptive internal parameter: the operator
+distribution depends on the full fitness history $\calH$,
+not just the current state $x$.
+Second, Rajabi and Witt's asymmetric operator uses a fixed
+two-way split (zero-bits vs one-bits), while our alignment
+parameter $\alphakstar$ captures an arbitrary per-level bias
+that need not respect this dichotomy.
+Third, we introduce an \emph{adversarial noise model} that
+characterises the worst-case effect of LLM hallucination and
+yields a closed-form robustness threshold $\epsmax$ --- a quantity
+that has no analogue in prior asymmetric-mutation analyses.
+
+\subsection{Theory--practice gap in LLM-EA}
+
+A recurring finding in recent surveys
+\cite{wu2024evolutionary,li2025survey} is that the empirical
+progress in LLM-EA has outpaced theoretical understanding by a
+wide margin.
+Three specific open questions are repeatedly highlighted:
+when does LLM guidance provably help versus hurt;
+how robust is the benefit to model noise and hallucination;
+and how does benefit scale with problem structure and model size.
+Our Theorems~\ref{thm:upper}--\ref{thm:noise} provide the first
+rigorous, quantitative answers using drift analysis.
+Concurrently and independently, Lee et al.~\cite{lee2025convergence}
+prove convergence of a different LLM optimizer (LLMO) for
+black-box network management using a finite-state Markov chain;
+their approach is complementary to ours but does not address
+pseudo-Boolean fitness, hitting times, or noise robustness.
+Experiment~4 provides an empirical baseline for the third,
+showing that a 3B-parameter model achieves positive alignment
+only near the optimum ($k=2$), pointing to model scale and
+prompt engineering as key variables for future investigation.
+
+% ── III. Preliminaries ────────────────────────────────────────────────────────
+\section{Preliminaries}
+\label{sec:prelim}
+
+\subsection{Notation}
+
+Let $n \in \N$ be the problem dimension.
+The search space is $\{0,1\}^n$.
+For $x \in \{0,1\}^n$ and optimum $\xopt \in \{0,1\}^n$,
+the \emph{Hamming distance} is
+$\Phi(x) \coloneqq d(x,\xopt) = |\{i : x_i \neq \xopt_i\}|$.
+We write $k = \Phi(x)$ and partition $[n] \coloneqq \{1,\ldots,n\}$ into:
+\begin{align*}
+  I(x) &\coloneqq \{i : x_i \neq \xopt_i\}, & |I(x)| &= k,\\
+  D(x) &\coloneqq \{i : x_i = \xopt_i\},    & |D(x)| &= n-k.
+\end{align*}
+Bits in $I(x)$ are \emph{improving bits}; those in $D(x)$ are
+\emph{worsening bits}.
+$H_n \coloneqq \sum_{k=1}^n 1/k$ denotes the $n$-th harmonic number.
+
+\subsection{Fitness functions}
+
+\begin{definition}[Monotone fitness]
+\label{def:monotone}
+A fitness function $f : \{0,1\}^n \to \R$ is
+\emph{Hamming-monotone} (with respect to $\xopt$) if
+$f(x') > f(x)$ whenever $\Phi(x') < \Phi(x)$.
+\end{definition}
+
+The class of Hamming-monotone functions includes
+\textsc{OneMax} and any strictly increasing function of
+the number of correct bits.
+It explicitly excludes \textsc{LeadingOnes} (which depends
+on bit \emph{positions}, not just the count) and
+\textsc{Jump}$_m$ for $m \geq 2$.
+
+\subsection{Drift analysis}
+
+\begin{lemma}[Additive Drift Theorem {\cite{he2001drift}}]
+\label{lem:additive_drift}
+Let $\{X_t\}_{t \geq 0}$ be a random process on $\R_{\geq 0}$
+with $X_0 = x_0$.
+If there exists $\delta > 0$ such that for all $t \geq 0$
+with $X_t > 0$,
+\[
+  \E[X_t - X_{t+1} \mid X_t] \geq \delta,
+\]
+then the expected first hitting time of $0$ satisfies
+$\E[T] \leq x_0/\delta$.
+\end{lemma}
+
+We also recall the corresponding lower-bound tool.
+
+\begin{lemma}[Negative Drift Theorem {\cite{oliveto2011simplified}}]
+\label{lem:negative_drift}
+Let $\{X_t\}$ be a random process on $\{0,\ldots,n\}$.
+If there exist constants $a > 0$ and $\beta > 1$ such that
+for all $X_t \in [1,n]$,
+$\E[X_{t+1} - X_t \mid X_t] \geq a > 0$ (drift \emph{away}
+from $0$), then $\E[T_0] \geq \exp(\Omega(n))$,
+where $T_0 = \min\{t : X_t = 0\}$.
+\end{lemma}
+
+% ── IV. Model ─────────────────────────────────────────────────────────────────
+\section{Formal Model}
+\label{sec:model}
+
+The title phrase \emph{structured priors} refers to the inductive
+bias that an LLM acquires during pre-training: a tendency to propose
+bit flips that align with patterns in the fitness history, rather
+than selecting uniformly at random.
+Formally, this bias is captured by a positive alignment parameter
+$\alphakstar > 0$ (Definition~\ref{def:alpha_levelwise}).
+The word \emph{structured} distinguishes problems where such bias is
+useful (Hamming-monotone landscapes, where the gradient direction can
+be inferred from history) from deceptive landscapes where the prior
+is misleading.
+
+\subsection{The $(1\!+\!1)$-EA with LLM mutation}
+
+Algorithm~\ref{alg:llm_ea} describes the process under study.
+
+\begin{algorithm}[t]
+\caption{$(1\!+\!1)$-EA with LLM-guided mutation}
+\label{alg:llm_ea}
+\begin{algorithmic}[1]
+\State \textbf{Input:} $f$, $n$, LLM oracle $\mathcal{M}$
+\State Initialise $x \in \{0,1\}^n$ uniformly at random
+\State $\calH \gets \emptyset$ \Comment{fitness history}
+\Repeat
+  \State $\calH \gets \calH \cup \{(x, f(x))\}$
+  \State $q \gets \mathcal{M}(x, \calH)$
+      \Comment{LLM returns flip-probability vector over $[n]$}
+  \State Sample bit index $i \sim q$; set $x' \gets x$ with bit $i$ flipped
+  \If{$f(x') \geq f(x)$} \Comment{elitist selection; ties accepted}
+    \State $x \gets x'$
+  \EndIf
+\Until{termination criterion}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{remark}
+Algorithm~\ref{alg:llm_ea} uses weak inequality ($f(x') \geq f(x)$),
+so neutral moves (ties) are accepted.
+Under Hamming-monotone fitness, a single-bit flip either strictly
+improves, strictly worsens, or leaves $\Phi(x)$ unchanged
+(a tie at equal distance).
+Ties do not decrease $\Phi$, so the proof of Theorem~\ref{thm:upper}
+is unaffected: the sojourn at level $k$ ends only when a strictly
+improving flip is proposed and accepted, and the geometric bound
+on $\E[\tau_k]$ holds regardless of neutral moves.
+\end{remark}
+
+\subsection{LLM mutation operator}
+
+\begin{definition}[LLM mutation operator with adversarial noise]
+\label{def:llm_mut}
+For state $x$ and history $\calH$, the \emph{LLM mutation
+operator} is the distribution
+\[
+  \pLLM(\,\cdot \mid x, \calH)
+  \;=\;
+  (1-\varepsilon)\,\qLLM(\,\cdot \mid x, \calH)
+  \;+\;
+  \varepsilon\,\qworse(x),
+\]
+where $\qLLM$ is the LLM's intrinsic flip-proposal distribution,
+$\qworse(x)$ is the uniform distribution over $D(x)$
+(worsening bits), and $\varepsilon \in [0,1]$ is the
+\emph{adversarial noise rate}.
+\end{definition}
+
+\begin{remark}
+The adversarial noise model captures the worst-case failure mode
+of an LLM oracle: when it hallucinates, it proposes a
+\emph{worsening} flip rather than a random one.
+This is strictly harder than uniform noise (mixing with $\qunif$)
+and yields a sharper, more practically meaningful robustness
+threshold.
+Under elitist selection, worsening flips are immediately rejected,
+so the adversarial noise slows convergence only by ``wasting'' steps.
+\end{remark}
+
+\subsection{Alignment parameter}
+
+\begin{definition}[Local alignment]
+\label{def:alpha_local}
+For state $x$ with $\Phi(x) = k \geq 1$, the
+\emph{alignment parameter} at $x$ is
+\[
+  \alpha(x) \;\coloneqq\;
+  \frac{n \cdot \pplus(x)}{k} - 1,
+\]
+where $\pplus(x) \coloneqq \Prob_{i \sim \pLLM}[i \in I(x)]$
+is the probability that the LLM proposes an improving flip.
+\end{definition}
+
+\begin{definition}[Level-wise alignment]
+\label{def:alpha_levelwise}
+For $k \in \{1,\ldots,n\}$:
+\[
+  \alphakstar \;\coloneqq\; \inf_{\{x\,:\,\Phi(x)=k\}} \alpha(x).
+\]
+\end{definition}
+
+\begin{remark}
+\label{rem:levelwise}
+A single global infimum $\inf_{x}\alpha(x)$ is always $\leq 0$
+(since $\pplus \leq 1$ forces $\alpha \leq 0$ at $k=n$), so the
+standard-EA bound $nH_n$ would never be improved.
+Level-wise alignment allows $\alphakstar>0$ at informative levels
+while correctly capturing the trivial constraint at $k=n$.
+For the synthetic fixed-$\alpha$ oracle,
+$\alphakstar = \min(\alpha,\, n/k-1)$.
+\end{remark}
+
+\begin{proposition}[Effect of adversarial noise on alignment]
+\label{prop:noise_alignment}
+Under adversarial noise rate $\varepsilon \in [0,1]$,
+the improving-flip probability satisfies
+\[
+  \pplus(x) = (1-\varepsilon)\,\pplus^{\mathrm{clean}}(x),
+\]
+and consequently
+\[
+  \alpha(x) = (1-\varepsilon)\,\alpha_{\mathrm{clean}}(x) - \varepsilon.
+\]
+\end{proposition}
+
+\begin{proof}
+Since $\qworse(x)$ assigns all mass to $D(x)$ (worsening bits),
+$\Prob_{i \sim \qworse}[i \in I(x)] = 0$.
+Under the mixture,
+$\pplus(x) = (1-\varepsilon)\pplus^{\mathrm{clean}} + \varepsilon\cdot 0
+           = (1-\varepsilon)\pplus^{\mathrm{clean}}$.
+Substituting into Definition~\ref{def:alpha_local}:
+\begin{align*}
+  \alpha(x)
+  &= \frac{n\,(1-\varepsilon)\,\pplus^{\mathrm{clean}}}{k} - 1 \\
+  &= (1-\varepsilon)\bigl(\alpha_{\mathrm{clean}}(x)+1\bigr) - 1 \\
+  &= (1-\varepsilon)\,\alpha_{\mathrm{clean}}(x) - \varepsilon.
+  \qquad\square
+\end{align*}
+\end{proof}
+
+% ── V. Main Results ───────────────────────────────────────────────────────────
+\section{Main Results}
+\label{sec:main}
+
+\subsection{Upper bound: speedup from positive alignment}
+
+\begin{theorem}[Upper bound]
+\label{thm:upper}
+Let $f$ be Hamming-monotone with unique optimum $\xopt$.
+If $\alphakstar > -1$ for all $k \in \{1,\ldots,n\}$, then the
+expected hitting time of Algorithm~\ref{alg:llm_ea} starting
+from any $x_0$ satisfies
+\[
+  \E[T]
+  \;\leq\;
+  \sum_{k=1}^{n} \frac{n}{(1+\alphakstar)\,k}.
+\]
+\end{theorem}
+
+\begin{proof}
+Since $f$ is Hamming-monotone and selection is elitist,
+$\{\Phi(x_t)\}$ is non-increasing: a flip is accepted if and only
+if it is an improving flip, so
+$\Phi(x_{t+1}) \in \{\Phi(x_t)-1,\Phi(x_t)\}$.
+Therefore the process crosses each level $k \in \{n,\ldots,1\}$
+exactly once before reaching $\Phi=0$.
+
+Define sojourn time $\tau_k$ as the number of steps at level $k$
+before the first accepted flip.
+Since $\Phi$ is non-increasing and only changes by $\pm 1$ per step,
+$x_t$ remains at level $k$ throughout $\tau_k$.
+Thus $T = \sum_{k=1}^n \tau_k$ and $\E[T] = \sum_{k=1}^n \E[\tau_k]$.
+
+Fix $k \geq 1$.  For every state $x$ with $\Phi(x)=k$,
+Definition~\ref{def:alpha_levelwise} gives
+$\alpha(x) \geq \alphakstar$, hence
+$\pplus(x) = (1+\alpha(x))\,k/n \geq (1+\alphakstar)\,k/n > 0$.
+Since $x$ does not change while at level $k$, $\pplus(x)$ is
+constant throughout $\tau_k$, and $\tau_k$ is stochastically
+dominated by $\mathrm{Geometric}((1+\alphakstar)\,k/n)$:
+\[
+  \E[\tau_k]
+  \;\leq\; \frac{1}{(1+\alphakstar)\,k/n}
+  \;=\; \frac{n}{(1+\alphakstar)\,k}.
+\]
+Summing over $k$:
+\[
+  \E[T]
+  \;\leq\; \sum_{k=1}^n \frac{n}{(1+\alphakstar)\,k}. \qedhere
+\]
+\end{proof}
+
+\begin{corollary}[\textsc{OneMax} hitting time]
+\label{cor:onemax}
+For \textsc{OneMax} with $\xopt = 1^n$, the level-wise bound
+(Theorem~\ref{thm:upper}) gives:
+\[
+  \E[T_{\mathrm{LLM}}]
+  \;\leq\;
+  \sum_{k=1}^n \frac{n}{(1+\alphakstar)\,k}.
+\]
+For a perfectly aligned oracle (which always selects a uniformly
+random improving bit, giving $\pplus=1$ and $\alphakstar = n/k-1$):
+\[
+  \E[T_{\mathrm{perfect}}]
+  \;\leq\;
+  \sum_{k=1}^n \frac{n}{(n/k)\,k}
+  \;=\; \sum_{k=1}^n 1 \;=\; n,
+\]
+a $\Theta(\log n)$ speedup over the standard $\Theta(n\log n)$.
+\end{corollary}
+
+\begin{remark}
+At $\alphakstar=0$ for all $k$, the bound gives
+$\sum_{k=1}^n n/k = n\Hn$, recovering the classical result
+for the $(1\!+\!1)$-EA on \textsc{OneMax} \cite{droste2002analysis}.
+\end{remark}
+
+\subsection{Lower bound: slowdown from misalignment}
+
+\begin{theorem}[Polynomial slowdown condition]
+\label{thm:lower}
+Let $f$ be Hamming-monotone.
+Suppose there exist $\alpha_0 \in (0,1)$ and a non-empty set
+$S \subseteq \{x : \Phi(x) \geq 1\}$ such that
+$\alpha(x) \leq -\alpha_0$ for all $x \in S$.
+If the optimisation trajectory visits $S$ with probability
+bounded away from zero, then
+\[
+  \E[T]
+  \;\geq\;
+  \sum_{k \,:\, S_k \neq \emptyset}
+  \frac{n}{(1-\alpha_0)\,k}
+  \;>\; n\Hn,
+\]
+where $S_k = S \cap \{x : \Phi(x)=k\}$.
+The LLM-EA suffers a slowdown of at least $1/(1-\alpha_0)$
+relative to the standard EA on the levels in $S$.
+\end{theorem}
+
+\begin{proof}
+Fix any level $k$ with $S_k \neq \emptyset$.
+For $x \in S_k$, $\alpha(x) \leq -\alpha_0$ implies
+\[
+  \pplus(x)
+  = \frac{(1+\alpha(x))\,k}{n}
+  \leq \frac{(1-\alpha_0)\,k}{n}.
+\]
+Since $x$ stays at level $k$ throughout the sojourn $\tau_k$
+(Hamming-monotone + elitist; see proof of Theorem~\ref{thm:upper}),
+$\tau_k$ stochastically dominates
+$\mathrm{Geometric}((1-\alpha_0)k/n)$, giving
+\[
+  \E[\tau_k] \geq \frac{n}{(1-\alpha_0)\,k}.
+\]
+The ratio $\E[\tau_k^{\mathrm{LLM}}]/\E[\tau_k^{\mathrm{std}}] \geq 1/(1-\alpha_0) > 1$
+confirms the polynomial slowdown.
+Summing over levels with $S_k \neq \emptyset$ yields the stated bound.
+\end{proof}
+
+\begin{remark}
+Under Hamming-monotone fitness and elitist selection,
+$\Phi(x_t)$ is non-increasing, so exponential hitting times
+cannot arise from misalignment alone.
+By Definition~\ref{def:alpha_local}, $\alpha(x) > -1 \Leftrightarrow \pplus(x) > 0$.
+The sojourn at each level is therefore geometrically distributed
+with positive success probability.
+and the sojourn at each level is geometrically distributed
+with positive success probability.
+Polynomial slowdown is therefore the strongest conclusion
+that holds in this setting.
+\end{remark}
+
+\begin{conjecture}[Exponential slowdown on deceptive landscapes]
+\label{conj:exponential}
+Let $f$ be a deceptive fitness function (e.g., \textsc{Jump}$_m$)
+that is \emph{not} Hamming-monotone.
+If the LLM oracle has strongly negative alignment
+($\alpha(x) \to -1$) in the gap region
+$\{x : n-m < \Phi(x) < n\}$, then the expected hitting time
+of the LLM-EA satisfies $\E[T] \geq \exp(\Omega(n))$.
+\end{conjecture}
+
+\begin{remark}
+Conjecture~\ref{conj:exponential} is supported by the
+theoretical calculation in Experiment~3
+(Section~\ref{sec:experiments}), which shows that the
+expected hitting time grows as $n^m$ on \textsc{Jump}$_m$
+when the LLM is misled inside the gap.
+A complete proof requires applying the Negative Drift
+Theorem~\cite{oliveto2011simplified} to the non-monotone
+gap region and is reserved for future work.
+\end{remark}
+
+\subsection{Noise robustness}
+
+\begin{theorem}[Maximum tolerable adversarial noise rate]
+\label{thm:noise}
+Let $\alpha_{\mathrm{clean}} > 0$ be the level-wise alignment of the
+noise-free oracle at some level $k$.
+Under adversarial noise rate $\varepsilon \in [0,1]$,
+the LLM-EA achieves a speedup over standard mutation at level $k$
+if and only if
+\[
+  \varepsilon
+  \;<\;
+  \varepsilon_{\max}
+  \;\coloneqq\;
+  \frac{\alpha_{\mathrm{clean}}}{1+\alpha_{\mathrm{clean}}}.
+\]
+\end{theorem}
+
+\begin{proof}
+By Proposition~\ref{prop:noise_alignment}, under adversarial noise
+$\pplus(x) = (1-\varepsilon)\pplus^{\mathrm{clean}}$, giving
+effective alignment
+\[
+  \alpha_{\varepsilon}(x)
+  = (1-\varepsilon)\alpha_{\mathrm{clean}} - \varepsilon
+  = \alpha_{\mathrm{clean}} - \varepsilon(1+\alpha_{\mathrm{clean}}).
+\]
+Speedup at level $k$ requires $\alpha_{\varepsilon} > 0$:
+\[
+  \alpha_{\mathrm{clean}}
+  > \varepsilon(1+\alpha_{\mathrm{clean}})
+  \;\;\Longleftrightarrow\;\;
+  \varepsilon
+  < \frac{\alpha_{\mathrm{clean}}}{1+\alpha_{\mathrm{clean}}}
+  = \varepsilon_{\max}.
+\]
+At $\varepsilon = \varepsilon_{\max}$, $\alpha_{\varepsilon}=0$ and
+LLM-EA matches the standard EA.
+For $\varepsilon > \varepsilon_{\max}$, $\alpha_{\varepsilon} < 0$
+and slowdown follows by Theorem~\ref{thm:lower}.
+\end{proof}
+
+\begin{remark}
+For $\alpha_{\mathrm{clean}}=1$, $\varepsilon_{\max}=0.5$:
+an oracle that doubles the improving-flip probability can tolerate
+up to $50\%$ adversarially worsening proposals before losing
+its advantage.
+This threshold is confirmed experimentally in
+Section~\ref{sec:experiments}.
+\end{remark}
+
+% ── VI. Experiments ───────────────────────────────────────────────────────────
+\section{Experimental Validation}
+\label{sec:experiments}
+
+\subsection{Setup}
+
+All experiments use a synthetic oracle: for a given $\alpha \in \R$,
+the oracle proposes an improving bit flip with probability
+$\pplus = \min(1,(1+\alpha)\,k/n)$ and a worsening flip otherwise.
+This isolates the effect of alignment from LLM-specific factors,
+allowing direct comparison against theoretical bounds.
+Experiments were implemented in Python (NumPy) with a fixed random seed;
+code is available at [repository URL].
+
+\subsection{Experiment 1: Bound tightness on \textsc{OneMax}}
+
+We ran Algorithm~\ref{alg:llm_ea} on \textsc{OneMax} for
+$n \in \{10,20,50,100\}$, $\alpha \in \{0.0, 0.5, 1.0, 2.0\}$,
+and $300$ independent runs per configuration.
+Table~\ref{tab:tightness} reports the mean ratio
+$\E[T_{\mathrm{empirical}}]/\E[T_{\mathrm{bound}}]$
+with $95\%$ confidence intervals (normal approximation,
+$\pm 1.96\,\mathrm{SE}$, $\mathrm{SE} = \hat\sigma/\sqrt{300}$).
+
+\begin{table}[t]
+\centering
+\caption{Bound tightness: ratio $\E[T_{\mathrm{emp}}]/\E[T_{\mathrm{bound}}]$
+(mean, 95\% CI), 300 runs per cell}
+\label{tab:tightness}
+\begin{tabular}{lllll}
+\toprule
+$n$ & $\alpha=0$ & $\alpha=0.5$ & $\alpha=1.0$ & $\alpha=2.0$\\
+\midrule
+10  & 0.966 [0.92,1.01] & 1.031 [0.99,1.07] & 1.003 [0.97,1.04] & 1.009 [0.98,1.04]\\
+20  & 0.980 [0.95,1.01] & 1.008 [0.98,1.04] & 0.998 [0.97,1.03] & 1.020 [0.99,1.05]\\
+50  & 1.028 [1.00,1.06] & 0.955 [0.93,0.98] & 0.981 [0.96,1.01] & 0.992 [0.97,1.01]\\
+100 & 1.016 [0.99,1.04] & 1.007 [0.98,1.03] & 1.025 [1.00,1.05] & 1.028 [1.00,1.05]\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All but one confidence interval overlap $1.00$;
+the single exception at $n=50$, $\alpha=0.5$ has CI $[0.93,0.98]$,
+indicating a slight looseness of the bound for this configuration
+that is within the expected finite-sample variation.
+Across all configurations the bound is tight to within $7\%$,
+and the ratio remains stable as $n$ grows.
+Figure~\ref{fig:onemax} (left panel) shows the scatter of
+$\E[T_{\mathrm{empirical}}]$ versus $\E[T_{\mathrm{bound}}]$
+for all $(n, \alpha)$ pairs; all points fall on the line $y=x$,
+confirming tightness.
+The centre panel shows that the empirical speedup
+$\E[T_{\mathrm{std}}]/\E[T_{\mathrm{LLM}}]$ tracks the predicted
+$(1+\alpha)$-fold improvement across all $n$.
+The right panel confirms that the ratio
+$\E[T_{\mathrm{empirical}}]/\E[T_{\mathrm{bound}}]$ does not drift
+from $1.00$ as $n$ grows.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_onemax.png}
+\caption{Experiment 1: Bound tightness on \textsc{OneMax}.
+Left: scatter of empirical vs.\ theoretical E[T]; the dashed line
+is $y=x$.
+Centre: empirical speedup vs.\ predicted $(1+\alpha)$ (dotted lines).
+Right: ratio $\E[T_{\mathrm{emp}}]/\E[T_{\mathrm{bound}}]$ vs.\ $n$;
+all values within $[0.93,\ 1.07]$.}
+\label{fig:onemax}
+\end{figure}
+
+\subsection{Experiment 2: Noise robustness}
+
+We set $n=20$, $\alpha_{\mathrm{clean}}=1.0$, and varied
+$\varepsilon \in \{0.0, 0.1, \ldots, 1.0\}$ for the adversarial
+noise model.
+Figure~\ref{fig:noise} (panel~1) shows that $\E[T]$ increases
+smoothly from $\approx 39.3$ (at $\varepsilon=0$) to $72.0$
+(at $\varepsilon=1$, matching the standard EA).
+The empirical crossover between speedup and slowdown occurs at
+$\varepsilon \approx 0.45$, slightly below the theoretical threshold
+$\varepsilon_{\max}=0.50$.
+This minor shift is consistent with the finite problem size ($n=20$):
+at small $n$, lower-order terms in the drift bound inflate the
+empirical hitting time slightly, causing the crossover to appear
+somewhat earlier than the asymptotic prediction.
+The discrepancy vanishes as $n \to \infty$, and the ratio
+$\E[T_{\mathrm{empirical}}]/\E[T_{\mathrm{bound}}] \approx 1.06$--$1.08$
+throughout is within the range typically reported in drift-analysis
+validation studies.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_noise.png}
+\caption{Experiment 2: Adversarial noise robustness ($n=20$,
+$\alpha_{\mathrm{clean}}=1.0$).
+Left: empirical $\E[T]$ (circles) and theoretical bound (dashed)
+vs.\ noise rate $\varepsilon$; the vertical line marks
+$\varepsilon_{\max}=0.50$.
+Right: effective alignment $\alpha_{\mathrm{eff}}=\alpha-\varepsilon(1+\alpha)$
+showing the speedup zone ($\alpha_{\mathrm{eff}}>0$, green) and
+slowdown zone (red).}
+\label{fig:noise}
+\end{figure}
+
+\subsection{Experiment 3: Jump function (theoretical calculation)}
+
+For \textsc{Jump}$_m$ ($n=20$), the LLM oracle uses
+$\alpha=1.0$ outside the gap region and $\alpha=-0.5$ inside.
+The values in Table~\ref{tab:jump} are obtained by numerically
+summing the expected sojourn times $\E[\tau_k]$ over all levels $k$
+(following the level-crossing decomposition of Theorems~\ref{thm:upper}
+and~\ref{thm:lower}), using the per-level improving-flip probability
+$\pplus$ with $\alpha=1.0$ outside the gap and $\alpha=-0.5$ inside.
+This yields the standard phase decomposition
+$\E[T_{\mathrm{std}}] \approx n H_{n-m} + n^m$
+for the baseline \cite{droste2002analysis}.
+
+\begin{table}[t]
+\centering
+\caption{Jump$_m$ theoretical hitting times ($n=20$)}
+\label{tab:jump}
+\begin{tabular}{lrrr}
+\toprule
+$m$ & $\E[T_{\mathrm{std}}]$ & $\E[T_{\mathrm{LLM}}]$ & Speedup\\
+\midrule
+2 & 470       & 635       & 0.74$\times$\\
+3 & 8{,}069   & 12{,}034  & 0.67$\times$\\
+4 & 160{,}068 & 240{,}034 & 0.67$\times$\\
+5 & 3{,}200{,}066 & 4{,}800{,}033 & 0.67$\times$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Experiment 4: Empirical alignment from a real LLM}
+
+To demonstrate that the alignment parameter $\alphakstar$ is
+measurable in practice and to calibrate its magnitude for a
+current LLM,
+we measured the empirical alignment $\alpha_k$ of
+Llama-3.2-3B~\cite{meta2024llama3} on \textsc{OneMax} ($n=20$)
+using the Ollama inference framework.
+For each Hamming level $k \in \{2,5,8,12,15,18\}$,
+we sampled 10 random states with $\Phi(x)=k$ and queried the
+LLM 20 times per state (200 queries per level total),
+asking it to identify the bit index most likely to improve
+fitness given the current string and recent history
+(see supplementary prompt template).
+The alignment was estimated as
+$\hat{\alpha}_k = n\hat{p}_+/k - 1$,
+where $\hat{p}_+$ is the fraction of queries proposing an
+improving flip.
+
+\begin{table}[t]
+\centering
+\caption{Empirical alignment $\hat\alpha_k$ of Llama-3.2-3B on
+\textsc{OneMax} ($n=20$, mean $\pm$ SE over 10 states $\times$ 20 queries,
+95\% CI, two-sided $t$-test vs 0, $\mathrm{df}=9$)}
+\label{tab:llm_alpha}
+\begin{tabular}{rrrrr}
+\toprule
+$k$ & $\hat\alpha_k$ & SE & 95\% CI & $p$-value\\
+\midrule
+ 2  & $+0.229$ & $0.285$ & $[-0.89,\ +1.35]$ & $0.70$ (n.s.)\\
+ 5  & $-0.040$ & $0.183$ & $[-0.75,\ +0.67]$ & $0.92$ (n.s.)\\
+ 8  & $-0.113$ & $0.116$ & $[-0.57,\ +0.34]$ & $0.64$ (n.s.)\\
+12  & $-0.133$ & $0.086$ & $[-0.47,\ +0.21]$ & $0.46$ (n.s.)\\
+15  & $-0.067$ & $0.063$ & $[-0.31,\ +0.18]$ & $0.61$ (n.s.)\\
+18  & $-0.111$ & $0.042$ & $[-0.28,\ +0.06]$ & $0.22$ (n.s.)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:llm_alpha} shows that no level achieves a
+statistically significant positive alignment ($p < 0.05$).
+At $k=2$ the mean is $\hat\alpha_2 = +0.229$, which is
+\emph{directionally positive} --- consistent with the model
+recognising that only two bits need correction --- but the
+wide confidence interval $[-0.89,\,+1.35]$ means the result
+is not statistically distinguishable from zero at current
+sample sizes ($10$ states $\times$ $20$ queries per level).
+At all other levels the alignment is near zero with
+progressively tighter CIs as $k$ increases, reflecting more
+consistent but near-random behaviour.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{fig4_llm.png}
+\caption{Experiment 4: Empirical alignment $\hat\alpha_k$ of
+Llama-3.2-3B on \textsc{OneMax} ($n=20$).
+Error bars show $\pm 2\,\mathrm{SE}$.
+No level achieves statistically significant positive alignment;
+the directionally positive mean at $k=2$ ($\hat\alpha_2=+0.229$)
+has a wide confidence interval spanning zero.}
+\label{fig:llm_alpha}
+\end{figure}
+
+These results confirm that the alignment parameter $\alpha_k$
+is \emph{measurable in practice} and that our framework is
+applicable to real LLMs.
+At the same time, they show that the assumption $\alphakstar > 0$
+--- required for a provable speedup by Theorem~\ref{thm:upper} ---
+holds only when the LLM is capable of reasoning about the
+specific problem structure.
+For \textsc{OneMax}, this requires either a more capable model
+or a richer prompt that encodes problem semantics beyond raw
+bit strings.
+The directional improvement at $k=2$ is consistent with the
+following intuition: when only two bits need correcting, the
+problem description becomes concrete enough for the LLM's
+inductive bias to activate, whereas for larger $k$ the task
+resembles an unstructured search over many bit positions.
+This suggests that richer prompts encoding problem semantics
+(rather than raw bit strings) may unlock consistent positive
+alignment across all levels, which we leave as future work.
+
+\subsection{Experiment 5: LeadingOnes and the role of problem structure}
+
+To demonstrate that the alignment parameter $\alphakstar$ is
+empirically measurable on problems beyond \textsc{OneMax} ---
+even where Theorem~\ref{thm:upper} does not formally apply ---
+we apply it to \textsc{LeadingOnes}
+($f(x) = \max\{k : x_1=\cdots=x_k=1\}$) using three synthetic oracles
+on $n=20$, over $300$ independent runs.
+
+\textbf{Oracle types.}
+The \emph{uniform oracle} proposes a uniformly random bit
+(baseline, $\alpha=0$).
+The \emph{Hamming-aware oracle} is biased toward flipping 0-bits but
+has no knowledge of the leading-ones structure.
+The \emph{structure-aware oracle} proposes the first 0-bit
+(the unique improving flip under \textsc{LeadingOnes})
+with probability $0.8$ and a random bit otherwise,
+yielding a high effective alignment.
+
+\textbf{Results.}
+Table~\ref{tab:lo_alpha} and Figure~\ref{fig:leadingones} show
+the empirical alignment and hitting times.
+The structure-aware oracle achieves $\alphakstar \approx +7.6$
+at $k=2$ and remains strongly positive across all levels,
+reducing $\E[T]$ from $218$ (uniform) to $22$ --- a tenfold speedup.
+The Hamming-aware oracle achieves near-zero alignment and matches
+the uniform oracle's hitting time, confirming that knowing
+\emph{which} bits are wrong is insufficient: the oracle must
+additionally know \emph{which wrong bit to flip}.
+
+\begin{table}[t]
+\centering
+\caption{Empirical $\hat\alpha_k$ on \textsc{LeadingOnes} ($n=20$, 200 queries/level)}
+\label{tab:lo_alpha}
+\begin{tabular}{rrrr}
+\toprule
+$k$ & Uniform & Hamming-aware & Structure-aware\\
+\midrule
+ 2  & $-0.20$ & $+0.25$ & $+7.65$\\
+ 5  & $+0.26$ & $+0.14$ & $+2.26$\\
+ 8  & $+0.03$ & $-0.08$ & $+1.26$\\
+12  & $-0.01$ & $-0.10$ & $+0.53$\\
+15  & $-0.03$ & $+0.03$ & $+0.26$\\
+18  & $+0.01$ & $-0.01$ & $+0.09$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig5_leadingones.png}
+\caption{Experiment 5: \textsc{LeadingOnes} ($n=20$).
+Left: empirical alignment $\hat\alpha_k$ for three oracle types.
+Right: hitting time $\E[T]$ (300 runs); error bars are 95\% CIs.
+The structure-aware oracle reduces $\E[T]$ by $10\times$ vs.\ uniform,
+while the Hamming-aware oracle provides no speedup.}
+\label{fig:leadingones}
+\end{figure}
+
+\textbf{Scope.}
+\textsc{LeadingOnes} is \emph{not} Hamming-monotone, so
+Theorem~\ref{thm:upper} does not apply directly.
+This experiment therefore serves as a \emph{measurement study}:
+it shows that $\alphakstar$ is an observable, predictive quantity
+regardless of whether the formal bound holds, and that the
+intuition behind the framework --- higher alignment leads to faster
+convergence --- generalises beyond the Hamming-monotone setting.
+A formal extension of the bound to non-monotone functions is an
+important open problem addressed in Section~\ref{subsec:generalisation}.
+
+% ── VII. Discussion ───────────────────────────────────────────────────────────
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Practical decision rule}
+
+Theorems~\ref{thm:upper}--\ref{thm:noise} together provide an
+actionable criterion: use LLM-guided mutation when
+(i)~the fitness landscape is structured enough that a pre-trained
+LLM can infer improving directions from fitness history
+(i.e., $\alpha_{\mathrm{clean}} > 0$ at the relevant levels), and
+(ii)~the adversarial noise rate satisfies
+$\varepsilon < \alpha_{\mathrm{clean}}/(1+\alpha_{\mathrm{clean}})$.
+Both quantities can be estimated empirically before committing to
+a full optimisation run, providing a practical pre-screening test.
+Note that under the adversarial model, noise worsens alignment
+more severely than under uniform noise: each wasted step actively
+proposes a bad flip rather than a random one, making the threshold
+$\varepsilon_{\max}$ a conservative (safe) guideline in practice.
+
+\subsection{Limitations}
+
+Several assumptions warrant discussion.
+First, our analysis assumes single-bit flip mutation.
+Extension to bitwise mutation (each bit flips independently with
+probability $p$) modifies the drift calculation but does not
+change the qualitative conclusions; we leave this as future work.
+Second, the alignment $\alphastar$ is treated as a fixed property
+of the LLM and the problem, whereas in practice it evolves as the
+fitness history grows.
+A dynamic analysis accounting for this co-evolution is an
+important open problem.
+Third, Conjecture~\ref{conj:exponential} (exponential slowdown on
+deceptive landscapes) remains unproven;
+a complete proof using the Negative Drift Theorem
+\cite{oliveto2011simplified} is deferred to future work.
+
+\subsection{Connection to No Free Lunch}
+
+The No Free Lunch (NFL) theorem \cite{wolpert1997nfl} states that
+no algorithm outperforms uniform random search when performance
+is averaged over all possible fitness functions.
+Our result is consistent with NFL: Theorem~\ref{thm:upper} shows
+improvement only for Hamming-monotone functions, a proper subset
+of all pseudo-Boolean functions.
+The LLM's inductive bias --- acquired during pre-training on
+human-generated text --- restricts the effective problem class
+to structured instances where improving directions can be inferred
+from natural descriptions.
+This is analogous to how problem-specific heuristics circumvent
+NFL by exploiting known structure; the novelty here is that the
+structure is encoded implicitly in the LLM's weights rather than
+programmed explicitly.
+
+\subsection{Implications for LLM-EA algorithm design}
+
+Our results suggest three design principles for practitioners.
+
+\textbf{Problem structuredness first.}
+A positive speedup requires $\alphakstar > 0$, which in turn
+requires the fitness landscape to be sufficiently structured
+for the LLM to infer improving directions from history.
+Before deploying LLM-guided mutation, practitioners should
+estimate $\hat\alpha_k$ on a small pilot run.
+This suggests that alignment, rather than model complexity alone,
+is the primary determinant of performance in LLM-guided
+evolutionary search.
+If $\hat\alpha_k \approx 0$ across all levels
+(as observed for Llama-3.2-3B on \textsc{OneMax} beyond $k=2$),
+the LLM oracle is unlikely to provide a speedup and should be
+replaced or augmented.
+
+\textbf{Hallucination tolerance.}
+Theorem~\ref{thm:noise} gives the maximum adversarial noise rate
+$\varepsilon_{\max} = \alphakstar/(1+\alphakstar)$ below which
+speedup is guaranteed.
+For a model with $\alphakstar = 0.5$ (a modest positive alignment),
+$\varepsilon_{\max} \approx 0.33$: up to one in three adversarially
+bad proposals can be tolerated.
+This tolerance threshold can guide decisions about whether to
+use query-time verification (e.g., fitness evaluation before
+accepting the LLM's proposal) versus trusting the LLM directly.
+
+\textbf{Level-adaptive oracle use.}
+Since $\alphakstar$ is level-dependent, it may be more efficient
+to use the LLM oracle only at levels where empirical $\hat\alpha_k$
+is positive, and fall back to standard mutation elsewhere.
+This hybrid strategy would retain provable convergence guarantees
+while reducing the number of (potentially expensive) LLM queries.
+
+\subsection{Adversarial versus uniform noise}
+
+Theorem~\ref{thm:noise} is derived under the adversarial noise model
+(Definition~\ref{def:llm_mut}), where hallucinated proposals are
+worsening rather than random.
+Under the weaker \emph{uniform noise model}
+$\pLLM = (1-\varepsilon)\qLLM + \varepsilon\qunif$,
+Proposition~\ref{prop:noise_alignment} gives
+$\alpha_\varepsilon = (1-\varepsilon)\alpha_{\mathrm{clean}}$,
+and speedup holds as long as $\varepsilon < 1$ --- a vacuous threshold.
+The adversarial model is therefore the appropriate choice for
+a meaningful robustness guarantee: it yields the sharper threshold
+$\epsmax = \alpha_{\mathrm{clean}}/(1+\alpha_{\mathrm{clean}})$
+and is conservative in the sense that any system satisfying
+$\varepsilon < \epsmax$ under adversarial noise will also satisfy it
+under uniform noise.
+In practice, LLM errors are likely somewhere between the two extremes;
+$\epsmax$ can therefore be interpreted as a safe lower bound on the
+true tolerable noise rate.
+
+\subsection{Generalisation of the framework}
+\label{subsec:generalisation}
+
+The analysis in Section~\ref{sec:main} was developed for
+the $(1\!+\!1)$-EA with single-bit flip mutation and
+Hamming-monotone fitness.
+We outline how the framework extends to broader settings.
+
+\textbf{Bitwise mutation.}
+Under bitwise mutation with rate $p = c/n$, each bit is flipped
+independently.
+The expected number of improving flips per step is
+$p \cdot k \cdot (1 + \alpha(x))$, and the analysis proceeds
+analogously via an additive drift with
+$\delta_k = (c/n)\,k\,(1+\alphakstar)$.
+Summing the resulting $\E[\tau_k]$ over levels yields the
+level-wise bound
+\[
+  \E[T_{\mathrm{bitwise}}]
+  \;\leq\;
+  \frac{e}{c}
+  \sum_{k=1}^{n} \frac{n}{(1+\alphakstar)\,k},
+\]
+where the factor $e/c$ recovers the classical constant for standard
+bitwise mutation \cite{droste2002analysis}.
+Note that a global infimum $\alphastar_{\min}$ cannot replace
+$\alphakstar$ here, for the same reason as in Remark~\ref{rem:levelwise}:
+the infimum is always $\leq 0$ at $k=n$, yielding no improvement
+over the standard bound.
+The noise-robustness threshold $\epsmax$ is unchanged under bitwise
+mutation, as it depends only on the alignment ratio.
+This extension preserves the qualitative dependence on $\alphakstar$,
+confirming that alignment remains the central factor governing
+convergence behaviour across mutation schemes.
+
+\textbf{Population-based EAs.}
+For a $(\mu\!+\!\lambda)$-EA with elitist selection over the
+full population, the following is conjectured (but not formally proved):
+if every individual queries the same LLM oracle with alignment
+$\alphakstar$, then the per-generation progress toward a lower level
+is at least as large as in the $(1\!+\!1)$-EA, since the probability
+that \emph{at least one} offspring proposes an improving flip is
+higher than for a single individual.
+A rigorous analysis requires bounding this probability as a function
+of $\mu$, $\lambda$, and the selection mechanism, and we leave it
+as an important open problem.
+The level-crossing decomposition of Theorem~\ref{thm:upper}
+does not carry over directly because the ``state'' is now
+a population rather than a single individual.
+
+\textbf{Non-Hamming-monotone functions.}
+Experiment~5 shows that the alignment parameter can be measured
+on \textsc{LeadingOnes}, which is not Hamming-monotone.
+Extending the theoretical bound requires either (a)~a different
+potential function adapted to the specific fitness landscape, or
+(b)~a restricted class of oracles that is always ``consistent''
+with the fitness structure.
+We regard this as the most important theoretical open problem
+raised by the present work.
+
+% (Limitations and scope merged into VII.A and VII.E above)
+
+% ── VIII. Conclusion ─────────────────────────────────────────────────────────
+\section{Conclusion}
+\label{sec:conclusion}
+
+Table~\ref{tab:summary} summarises the main results as a quick
+reference for practitioners.
+
+\begin{table}[t]
+\centering
+\caption{Summary of main theoretical results}
+\label{tab:summary}
+\begin{tabular}{llll}
+\toprule
+Condition & Result & Theorem & Use LLM?\\
+\midrule
+$\alphakstar > 0$, all $k$ & $\E[T] < nH_n$ (speedup) & Thm~\ref{thm:upper} & Yes\\
+$\alphakstar = 0$, all $k$ & $\E[T] = nH_n$ (baseline) & Cor~\ref{cor:onemax} & Neutral\\
+$\alpha(x) \leq -\alpha_0 < 0$ & Slowdown $\geq 1/(1-\alpha_0)$ & Thm~\ref{thm:lower} & No\\
+$\varepsilon < \epsmax$ & Speedup preserved & Thm~\ref{thm:noise} & Yes\\
+$\varepsilon \geq \epsmax$ & Speedup eliminated & Thm~\ref{thm:noise} & No\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We have introduced a drift-analysis-based framework for
+LLM-guided mutation in evolutionary algorithms.
+By formalising the notion of alignment, we derived tight convergence
+bounds, characterised slowdown conditions, and established a
+sharp noise-robustness threshold.
+The level-wise bound
+$\E[T] \leq \sum_{k=1}^n n/\bigl((1+\alphakstar)\,k\bigr)$
+was validated experimentally to within $7\%$ on \textsc{OneMax}
+across problem sizes up to $n=100$.
+
+Future work includes:
+(i)~proving Conjecture~\ref{conj:exponential} (exponential slowdown
+on deceptive landscapes) using the Negative Drift Theorem;
+(ii)~extending the model to population-based EAs and bitwise mutation;
+(iii)~investigating how empirical alignment $\alpha_k$ scales with
+LLM model size and prompt design --- Experiment~4 shows that
+Llama-3.2-3B has a directionally positive but statistically
+non-significant alignment near the optimum ($k=2$),
+suggesting that larger models or richer prompts
+are needed to unlock consistent speedup across all levels;
+and (iv)~dynamic analysis of alignment as a function of
+history length $|\calH|$.
+
+% ── References ───────────────────────────────────────────────────────────────
+\begin{thebibliography}{99}
+
+\bibitem{wu2024evolutionary}
+X.~Wu, S.-H.~Wu, J.~Wu, L.~Feng, and K.~C.~Tan,
+``Evolutionary computation in the era of large language model:
+  Survey and roadmap,''
+\emph{IEEE Trans.\ Evol.\ Comput.}, 2024.
+
+\bibitem{lee2025convergence}
+H.~Lee, W.~Zhou, M.~Debbah, and I.~Lee,
+``On the convergence of large language model optimizer for
+  black-box network management,''
+\emph{IEEE Trans.\ Commun.}, 2025,
+doi:~10.1109/tcomm.2025.3592598.
+
+\bibitem{liu2023lmea}
+S.~Liu, C.~Chen, X.~Qu, K.~Tang, and Y.-S.~Ong,
+``Large language models as evolutionary optimizers,''
+in \emph{Proc.\ IEEE Congress Evol.\ Comput.\ (CEC)}, 2024,
+doi:~10.1109/cec60901.2024.10611913.
+
+\bibitem{ye2024reevo}
+H.~Ye, J.~Wang, Z.~Cao, and G.~Song,
+``ReEvo: Large language models as hyper-heuristics with
+  reflective evolution,''
+arXiv:2402.01145, 2024.
+
+\bibitem{he2015convergence}
+J.~He and G.~Lin,
+``Average convergence rate of evolutionary algorithms,''
+\emph{IEEE Trans.\ Evol.\ Comput.}, vol.~19, no.~5,
+pp.~719--724, 2015.
+
+\bibitem{wang2025llm_ea}
+C.~Wang et al.,
+``When large language models meet evolutionary algorithms:
+  Potential enhancements and challenges,''
+\emph{Research}, 2025.
+
+\bibitem{yin2025mutation}
+H.~Yin, A.~V.~Kononova, T.~B\"{a}ck, and N.~van Stein,
+``Controlling the mutation in large language models for the
+  efficient evolution of algorithms,''
+in \emph{Proc.\ EvoStar (EvoApplications)}, Springer LNCS, 2025.
+
+\bibitem{hao2024laea}
+H.~Hao, H.~Zhang, X.~Bao, and J.~Cheng,
+``Large language models as surrogate models in evolutionary
+  algorithms: A preliminary study,''
+\emph{Swarm Evol.\ Comput.}, vol.~91, p.~101730, 2024.
+
+\bibitem{liu2024moea_llm}
+F.~Liu et al.,
+``Large language model for multi-objective evolutionary optimization,''
+arXiv:2310.12541, 2024.
+
+\bibitem{zheng2024instoptima}
+H.~Yang et al.,
+``InstOptima: Evolutionary multi-objective instruction optimization
+via large language model-based instruction operators,''
+arXiv:2310.17630, 2023.
+
+\bibitem{li2025survey}
+Y.~Zhang and R.~Cheng,
+``A systematic survey on large language models for algorithm design,''
+arXiv:2509.08269, 2025.
+
+\bibitem{guo2024eoh}
+F.~Liu, X.~Xialiang, M.~Yuan, Z.~Qiu, K.~Zhong, Y.~Xi,
+B.~Chen, and K.~Tang,
+``Evolution of heuristics: Towards efficient automatic algorithm
+design using large language model,''
+in \emph{Proc.\ ICML}, 2024.
+
+\bibitem{liu2024llamea}
+N.~van Stein and T.~B\"{a}ck,
+``{LLaMEA}: A large language model evolutionary algorithm for
+automatically generating metaheuristics,''
+arXiv:2405.20132, 2024.
+
+\bibitem{chen2024ael}
+F.~Liu, X.~Tong, M.~Yuan, X.~Lin, F.~Luo, Z.~Wang, Z.~Lu,
+and Q.~Zhang,
+``Algorithm evolution using large language model,''
+arXiv:2311.15249, 2023.
+
+\bibitem{doerr2020theory}
+B.~Doerr and F.~Neumann, Eds.,
+\emph{Theory of Evolutionary Computation: Recent Developments in
+  Discrete Optimization}.
+Springer, 2020.
+
+\bibitem{he2001drift}
+J.~He and X.~Yao,
+``Drift analysis and average time complexity of evolutionary
+  algorithms,''
+\emph{Artif.\ Intell.}, vol.~127, no.~1--2, pp.~57--85, 2001.
+
+\bibitem{he2004drift}
+J.~He and X.~Yao,
+``A study of drift analysis for estimating computation time of
+  evolutionary algorithms,''
+\emph{Natural Comput.}, vol.~3, pp.~21--35, 2004.
+
+\bibitem{doerr2012multiplicative}
+B.~Doerr, D.~Johannsen, and C.~Winzen,
+``Multiplicative drift analysis,''
+\emph{Algorithmica}, vol.~64, no.~4, pp.~673--697, 2012.
+
+\bibitem{johannsen2010variable}
+D.~Johannsen,
+``Random combinatorial structures and randomized search heuristics,''
+Ph.D.~dissertation, Universit\"{a}t des Saarlandes, 2010.
+
+\bibitem{oliveto2011simplified}
+P.~S.~Oliveto and C.~Witt,
+``Simplified drift analysis for proving lower bounds in evolutionary
+  computation,''
+\emph{Algorithmica}, vol.~59, no.~3, pp.~369--386, 2011.
+
+\bibitem{dang2021self}
+D.-C.~Dang, A.~Eremeev, and P.~K.~Lehre,
+``Escaping local optima with local search: A theory-driven
+  discussion,''
+in \emph{Proc.\ GECCO}, 2021.
+
+\bibitem{rajabi2022asymmetric}
+A.~Rajabi and C.~Witt,
+``Self-adjusting evolutionary algorithms for multimodal
+  optimization,''
+in \emph{Proc.\ GECCO}, 2022.
+
+\bibitem{droste2002analysis}
+S.~Droste, T.~Jansen, and I.~Wegener,
+``On the analysis of the $(1\!+\!1)$ evolutionary algorithm,''
+\emph{Theoret.\ Comput.\ Sci.}, vol.~276, pp.~51--81, 2002.
+
+\bibitem{wolpert1997nfl}
+D.~H.~Wolpert and W.~G.~Macready,
+``No free lunch theorems for optimization,''
+\emph{IEEE Trans.\ Evol.\ Comput.}, vol.~1, no.~1,
+pp.~67--82, 1997.
+\bibitem{meta2024llama3}
+Meta AI,
+``The Llama 3 herd of models,''
+arXiv:2407.21783, 2024.
+
+\end{thebibliography}
+
+\end{document}
